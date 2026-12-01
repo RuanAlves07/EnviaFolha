@@ -465,6 +465,12 @@ class PayrollRouter(BaseRouter):
         return year, month
 
     def handle_post(self, path: str):
+        # Todas as ações de escrita exigem login. Sem isso, um token expirado
+        # seguia adiante com user_id=0 e o envio quebrava com erro 500.
+        if not self.handler.get_authenticated_user():
+            self.send_json_response({'success': False, 'detail': 'Sessão expirada. Faça login novamente.'}, 401)
+            return
+
         if path == '/api/v1/payroll/upload-csv' or path == '/api/v1/payroll-data/upload-csv':
             self.handle_upload_payroll_csv()
         elif path == '/api/v1/payroll/process' or path == '/api/v1/payrolls/process':
@@ -1124,7 +1130,10 @@ class PayrollRouter(BaseRouter):
                 return
 
             user = self.handler.get_authenticated_user()
-            user_id = user.id if user else 0
+            if not user:
+                self.send_json_response({'success': False, 'detail': 'Sessão expirada. Faça login novamente.'}, 401)
+                return
+            user_id = user.id
 
             computer_name = self.handler.headers.get('X-Computer-Name')
             ip_address = self.handler.client_address[0] if self.handler.client_address else None

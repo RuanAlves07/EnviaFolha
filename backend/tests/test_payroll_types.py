@@ -77,5 +77,23 @@ class SendTypeValidationTests(unittest.TestCase):
         self.assertIsNone(PayrollRouter._find_type_mismatch(files[:1], '31'))
 
 
+class _NoUserHandler:
+    path = '/api/v1/payrolls/bulk-send'
+
+    def get_authenticated_user(self):
+        return None
+
+
+class ExpiredSessionTests(unittest.TestCase):
+    def test_post_without_valid_session_returns_401(self):
+        router = PayrollRouter(_NoUserHandler())
+        responses = []
+        router.send_json_response = lambda data, status=200: responses.append((status, data))
+        router.get_request_data = lambda: {'selected_files': [{'filename': 'EN_1_31_11_2026.pdf'}]}
+        for path in ('/api/v1/payrolls/bulk-send', '/api/v1/payrolls/send-individual', '/api/v1/payrolls/delete-file'):
+            router.handle_post(path)
+        self.assertEqual([status for status, _ in responses], [401, 401, 401])
+
+
 if __name__ == '__main__':
     unittest.main()
