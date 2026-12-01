@@ -11,6 +11,7 @@ from .base import BaseRouter
 from ..core.auth import get_current_user
 from ..models.employee import Employee
 from ..models.payroll_send import PayrollSend
+from ..services.payroll_types import payroll_type_label
 from ..models.communication_send import CommunicationSend
 from ..models.communication_recipient import CommunicationRecipient
 from ..models.user import User
@@ -100,6 +101,8 @@ class ReportsRouter(BaseRouter):
                             'status': send.status,
                             'sent_at': send.sent_at.isoformat() if send.sent_at else None,
                             'month': send.month,
+                            'payroll_type': send.payroll_type,
+                            'payroll_type_label': payroll_type_label(send.payroll_type) if send.payroll_type else None,
                             'channel': send.channel,
                             'recipient': send.recipient,
                             'error_message': send.error_message

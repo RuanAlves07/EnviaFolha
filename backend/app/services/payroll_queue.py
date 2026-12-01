@@ -20,6 +20,7 @@ from app.models.send_queue import SendQueue, SendQueueItem
 from app.models.payroll_send import PayrollSend
 from app.services.evolution_api import EvolutionAPIService
 from app.services.instance_manager import get_instance_manager
+from app.services.payroll_types import payroll_type_from_filename
 from app.services.phone_validator import PhoneValidator
 from app.services.queue_manager import QueueManagerService
 
@@ -209,6 +210,7 @@ def _run_send_loop(queue_id: str, items: List[Dict], templates: List[str]) -> No
                     force_resend = bool(item.get("force_resend"))
                     user_id = item.get("user_id")
                     label = item.get("filename") or file_path or "arquivo"
+                    payroll_type = item.get("payroll_type")
 
                     _update_runtime_job(queue_id, current_item=f"{label} ({worker_name}:{instance_name})")
 
@@ -253,6 +255,7 @@ def _run_send_loop(queue_id: str, items: List[Dict], templates: List[str]) -> No
                             file_path=file_path,
                             month_year=month_year,
                             message_template=selected_template,
+                            payroll_type=payroll_type,
                         )
                     )
 
@@ -268,6 +271,7 @@ def _run_send_loop(queue_id: str, items: List[Dict], templates: List[str]) -> No
                                 user_id=user_id,
                                 employee_id=employee_id,
                                 month=month_year,
+                                payroll_type=payroll_type,
                                 status='sent',
                                 file_path=os.path.basename(label),
                                 channel='whatsapp',
@@ -364,6 +368,7 @@ def start_payroll_send_job(
                     "filename": filename,
                     "filepath": filepath,
                     "month_year": file_item.get("month_year") or "desconhecido",
+                    "payroll_type": payroll_type_from_filename(filename),
                     "employee_id": employee.get("id"),
                     "employee_name": employee.get("full_name") or "Colaborador",
                     "phone_number": employee.get("phone_number"),
@@ -397,6 +402,7 @@ def start_payroll_send_job(
                 metadata={
                     "filename": item.get("filename"),
                     "month_year": item.get("month_year"),
+                    "payroll_type": item.get("payroll_type"),
                     "employee_name": item.get("employee_name"),
                 },
             )

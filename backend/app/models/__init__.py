@@ -27,7 +27,7 @@ except Exception:
     PayrollTemplate = None
     PayrollProcessingLog = None
 # from .audit_log import AuditLog
-# from .system_setting import SystemSetting
+from .system_setting import SystemSetting
 
 # This allows importing all models with: from app.models import *
 __all__ = [
@@ -56,7 +56,8 @@ __all__ = [
     "SendQueueItem",
     "HRIndicatorSnapshot",
     "TaxStatement",
-    "TaxStatementUpload"
+    "TaxStatementUpload",
+    "SystemSetting",
     # "AuditLog",
     # "SystemSetting"
 ]

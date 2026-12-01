@@ -655,6 +655,11 @@ const Dashboard = () => {
                     <div className="flex-1">
                       <div className={`text-sm font-medium ${config.classes.text}`}>
                         {activity.type === 'payroll' ? 'Holerite enviado' : 'Comunicado enviado'}
+                        {activity.type === 'payroll' && activity.payroll_type_label && (
+                          <span className="ml-2 inline-block px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700">
+                            {activity.payroll_type_label}
+                          </span>
+                        )}
                       </div>
                       <div className={`text-xs ${config.classes.textSecondary}`}>
                         Para: {activity.employee_name || activity.employee}
@@ -670,7 +675,7 @@ const Dashboard = () => {
                     <span className={`text-xs ${config.classes.textSecondary} whitespace-nowrap`}>
                       {formatTimeAgo(activity.timestamp || activity.sent_at)}
                     </span>
-                    {(activity.status === 'success' || activity.status === 'sent') ? (
+                    {(activity.status === 'success' || activity.status === 'sent' || activity.status === 'accepted') ? (
                       <CheckCircleIcon className="h-5 w-5 text-green-500 flex-shrink-0" />
                     ) : (
                       <ExclamationCircleIcon className="h-5 w-5 text-red-500 flex-shrink-0" />

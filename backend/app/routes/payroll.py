@@ -25,6 +25,8 @@ from app.routes.base import BaseRouter
 from app.models.payroll import PayrollPeriod, PayrollData, PayrollProcessingLog
 from app.models.payroll_send import PayrollSend
 from app.services.payroll_email_queue import get_email_job, start_email_job
+from app.services.payroll_message_templates import get_all_templates, reset_templates, save_templates
+from app.services.payroll_types import PAYROLL_TYPES, payroll_type_from_filename, payroll_type_label
 
 
 class PayrollRouter(BaseRouter):
@@ -255,9 +257,12 @@ class PayrollRouter(BaseRouter):
                     can_send = bool(associated_employee and associated_employee.get('phone_number'))
                     is_orphan = associated_employee is None
 
+                    payroll_type = period[0] if period else payroll_type_from_filename(filename)
                     file_info = {
                         'filename': filename,
                         'filepath': full_path,
+                        'payroll_type': payroll_type,
+                        'payroll_type_label': payroll_type_label(payroll_type),
                         'size': os.path.getsize(full_path),
                         'created_at': datetime.fromtimestamp(os.path.getctime(full_path)).isoformat(),
                         'unique_id': unique_id or 'desconhecido',
@@ -359,6 +364,8 @@ class PayrollRouter(BaseRouter):
             self.handle_payroll_statistics_filtered()
         elif path == '/api/v1/payrolls/processed':
             self.handle_payrolls_processed()
+        elif path == '/api/v1/payrolls/message-templates':
+            self.handle_get_message_templates()
         elif path == '/api/v1/email/status':
             self.handle_email_status()
         elif path.startswith('/api/v1/payrolls/bulk-send/') and path.endswith('/status'):
@@ -474,6 +481,10 @@ class PayrollRouter(BaseRouter):
             self.handle_send_payroll_individual()
         elif path == '/api/v1/payrolls/delete-file':
             self.handle_delete_payroll_file()
+        elif path == '/api/v1/payrolls/message-templates':
+            self.handle_save_message_templates()
+        elif path == '/api/v1/payrolls/message-templates/reset':
+            self.handle_reset_message_templates()
         else:
             self.send_error('Endpoint não encontrado', 404)
 
@@ -803,6 +814,10 @@ class PayrollRouter(BaseRouter):
             parsed = urllib.parse.urlparse(self.handler.path)
             params = urllib.parse.parse_qs(parsed.query)
             month_filter = (params.get('month', [''])[0] or '').strip().lower()
+            type_filter = (params.get('payroll_type', [''])[0] or '').strip()
+            if type_filter and type_filter not in PAYROLL_TYPES:
+                self.send_json_response({'success': False, 'error': 'Tipo de holerite inválido'}, 400)
+                return
             channel = (params.get('channel', ['whatsapp'])[0] or '').strip().lower()
             if channel not in {'whatsapp', 'email'}:
                 self.send_json_response({'success': False, 'error': 'Canal de envio inválido'}, 400)
@@ -843,6 +858,15 @@ class PayrollRouter(BaseRouter):
                 visible_files.append(file_info)
             files = visible_files
 
+            # Tipos presentes antes do filtro de tipo, para montar o seletor na tela.
+            type_counts = defaultdict(int)
+            for f in files:
+                if not month_filter or str(f.get('month_year', '')).lower() == month_filter:
+                    type_counts[f.get('payroll_type') or ''] += 1
+
+            if type_filter:
+                files = [f for f in files if f.get('payroll_type') == type_filter]
+
             if month_filter:
                 files = [f for f in files if str(f.get('month_year', '')).lower() == month_filter]
 
@@ -855,6 +879,7 @@ class PayrollRouter(BaseRouter):
             self.send_json_response({
                 'success': True,
                 'files': files,
+                'type_counts': {code: count for code, count in type_counts.items() if code},
                 'statistics': {
                     'total': total,
                     'orphan': orphan,
@@ -1003,6 +1028,76 @@ class PayrollRouter(BaseRouter):
         except Exception as ex:
             self.send_json_response({'success': False, 'error': str(ex)}, 500)
 
+    @staticmethod
+    def _find_type_mismatch(selected_files, payroll_type: str) -> Optional[str]:
+        """Retorna o primeiro arquivo cujo tipo difere do tipo escolhido no envio."""
+        for file_info in selected_files:
+            filename = os.path.basename(str((file_info or {}).get('filename') or ''))
+            if payroll_type_from_filename(filename) != payroll_type:
+                return filename
+        return None
+
+    def _validate_send_payroll_type(self, data, selected_files, error_key: str) -> bool:
+        payroll_type = str(data.get('payroll_type') or '').strip()
+        if not payroll_type:
+            return True  # clientes antigos não informam o tipo
+        if payroll_type not in PAYROLL_TYPES:
+            self.send_json_response({'success': False, error_key: 'Tipo de holerite inválido'}, 400)
+            return False
+        mismatch = self._find_type_mismatch(selected_files, payroll_type)
+        if mismatch:
+            self.send_json_response({
+                'success': False,
+                error_key: f'O arquivo {mismatch} não é do tipo {payroll_type_label(payroll_type)}',
+            }, 400)
+            return False
+        return True
+
+    def handle_get_message_templates(self):
+        user = self.handler.get_authenticated_user()
+        if not user:
+            self.send_json_response({'detail': 'Token de acesso necessário'}, 401)
+            return
+        try:
+            self.send_json_response({
+                'types': [
+                    {'code': code, 'label': info['label'], 'document': info['document']}
+                    for code, info in PAYROLL_TYPES.items()
+                ],
+                'templates': get_all_templates(),
+                'placeholders': ['{nome}', '{primeiro_nome}', '{tipo}', '{competencia}', '{mes_anterior}', '{mes}', '{ano}'],
+            })
+        except Exception as ex:
+            self.send_json_response({'detail': f'Erro ao carregar textos: {str(ex)}'}, 500)
+
+    def handle_save_message_templates(self):
+        user = self.handler.get_authenticated_user()
+        if not user:
+            self.send_json_response({'detail': 'Token de acesso necessário'}, 401)
+            return
+        data = self.get_request_data()
+        try:
+            saved = save_templates(str(data.get('payroll_type') or ''), data)
+            self.send_json_response({'success': True, 'templates': saved})
+        except ValueError as ex:
+            self.send_json_response({'success': False, 'detail': str(ex)}, 400)
+        except Exception as ex:
+            self.send_json_response({'success': False, 'detail': f'Erro ao salvar textos: {str(ex)}'}, 500)
+
+    def handle_reset_message_templates(self):
+        user = self.handler.get_authenticated_user()
+        if not user:
+            self.send_json_response({'detail': 'Token de acesso necessário'}, 401)
+            return
+        data = self.get_request_data()
+        try:
+            defaults = reset_templates(str(data.get('payroll_type') or ''))
+            self.send_json_response({'success': True, 'templates': defaults})
+        except ValueError as ex:
+            self.send_json_response({'success': False, 'detail': str(ex)}, 400)
+        except Exception as ex:
+            self.send_json_response({'success': False, 'detail': f'Erro ao restaurar textos: {str(ex)}'}, 500)
+
     def handle_bulk_send_payrolls(self):
         try:
             data = self.get_request_data()
@@ -1011,6 +1106,9 @@ class PayrollRouter(BaseRouter):
 
             if not selected_files:
                 self.send_json_response({'success': False, 'detail': 'Nenhum arquivo selecionado para envio'}, 400)
+                return
+
+            if not self._validate_send_payroll_type(data, selected_files, 'detail'):
                 return
 
             force_resend = bool(data.get('force_resend', False))
@@ -1094,6 +1192,8 @@ class PayrollRouter(BaseRouter):
             return
         if len(selected_files) > 1000 or len(subject_template) > 200 or len(body_template) > 10000:
             self.send_json_response({'error': 'Lote ou modelo de mensagem excede o limite permitido'}, 400)
+            return
+        if not self._validate_send_payroll_type(data, selected_files, 'error'):
             return
         try:
             job = start_email_job(

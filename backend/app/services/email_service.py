@@ -15,6 +15,7 @@ from typing import Callable, Optional
 from email_validator import EmailNotValidError, validate_email
 
 from app.core.config import settings
+from app.services.payroll_types import build_replacements
 
 
 DEFAULT_PAYROLL_SUBJECT = "Holerite referente a {competencia}"
@@ -113,18 +114,13 @@ class EmailService:
         competence: str,
         subject_template: str = DEFAULT_PAYROLL_SUBJECT,
         body_template: str = DEFAULT_PAYROLL_BODY,
+        payroll_type: Optional[str] = None,
     ) -> EmailSendResult:
         """Envia um holerite e retorna aceitação pelo servidor SMTP."""
         try:
             normalized_recipient = self.validate_recipient(recipient)
             attachment = self._validate_attachment(file_path)
-            first_name = (employee_name or '').strip().split(' ')[0] or 'colaborador(a)'
-            replacements = {
-                'nome': employee_name or 'Colaborador(a)',
-                'primeiro_nome': first_name,
-                'competencia': competence,
-                'mes_anterior': competence,
-            }
+            replacements = build_replacements(employee_name, competence, payroll_type)
             subject = self._render(subject_template, replacements).strip()
             body = self._render(body_template, replacements).strip()
             self._reject_header_injection(subject)

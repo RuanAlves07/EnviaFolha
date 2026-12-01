@@ -9,6 +9,7 @@ class PayrollSend(Base, TimestampMixin):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     employee_id = Column(Integer, ForeignKey("employees.id"), nullable=False)
     month = Column(String(7), nullable=False)  # YYYY-MM format
+    payroll_type = Column(String(4), nullable=True, index=True)  # 11, 31, 32, 91
     status = Column(String(20), nullable=False)  # sent, failed, pending
     file_path = Column(String(500), nullable=False)
     channel = Column(String(20), nullable=False, default="whatsapp")

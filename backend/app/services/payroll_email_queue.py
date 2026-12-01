@@ -16,6 +16,7 @@ from app.models.employee import Employee
 from app.models.payroll_send import PayrollSend
 from app.models.send_queue import SendQueue
 from app.services.email_service import DEFAULT_PAYROLL_BODY, DEFAULT_PAYROLL_SUBJECT, EmailService
+from app.services.payroll_types import payroll_type_from_filename
 from app.services.queue_manager import QueueManagerService
 
 
@@ -80,6 +81,7 @@ def _run_job(
             recipient = (employee.email or '').strip() if employee else ''
             employee_name = employee.name if employee and employee.name else employee_info.get('full_name', 'Colaborador(a)')
             competence = str(file_info.get('month_year') or 'desconhecido')
+            payroll_type = payroll_type_from_filename(filename)
             file_path = resolve_file(filename)
 
             _update_job(job_id, current_file=filename)
@@ -141,6 +143,7 @@ def _run_job(
             delivery = PayrollSend(
                 employee_id=employee.id,
                 month=competence,
+                payroll_type=payroll_type,
                 file_path=filename,
                 channel='email',
                 recipient=recipient,
@@ -163,6 +166,7 @@ def _run_job(
                     competence=competence,
                     subject_template=subject_template or DEFAULT_PAYROLL_SUBJECT,
                     body_template=body_template or DEFAULT_PAYROLL_BODY,
+                    payroll_type=payroll_type,
                 )
                 if result.success:
                     break
@@ -228,7 +232,10 @@ def start_email_job(
                 file_path=os.path.basename(str(file_info.get('filename') or '')),
                 channel='email',
                 recipient=employee.get('email'),
-                metadata={'month_year': file_info.get('month_year', '')},
+                metadata={
+                    'month_year': file_info.get('month_year', ''),
+                    'payroll_type': payroll_type_from_filename(str(file_info.get('filename') or '')),
+                },
             )
 
         with _jobs_lock:

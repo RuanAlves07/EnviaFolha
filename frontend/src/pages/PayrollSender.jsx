@@ -15,6 +15,21 @@ import {
   ChatBubbleLeftIcon
 } from '@heroicons/react/24/outline';
 
+const MAX_WHATSAPP_TEMPLATES = 8;
+
+const DEFAULT_PAYROLL_TYPES = [
+  { code: '11', label: 'Mensal', document: 'holerite' },
+  { code: '31', label: 'Adiantamento 13º', document: 'adiantamento do 13º salário' },
+  { code: '32', label: '13º Integral', document: '13º salário' },
+  { code: '91', label: 'Adiantamento Salarial', document: 'adiantamento salarial' },
+];
+
+const padTemplates = (list) => {
+  const filled = (list || []).slice(0, MAX_WHATSAPP_TEMPLATES);
+  while (filled.length < MAX_WHATSAPP_TEMPLATES) filled.push('');
+  return filled;
+};
+
 const PayrollSender = () => {
   const { config } = useTheme();
   const [searchParams] = useSearchParams();
@@ -25,10 +40,16 @@ const PayrollSender = () => {
   const [sendingBulk, setSendingBulk] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState([]);
   const [sendChannel, setSendChannel] = useState('whatsapp');
-  const [emailSubject, setEmailSubject] = useState('Holerite referente a {competencia}');
-  const [emailBody, setEmailBody] = useState(
-    'Olá, {primeiro_nome}.\n\nSegue em anexo seu holerite referente a {competencia}. Para abrir o documento, utilize os 4 primeiros dígitos do seu CPF.\n\nEm caso de dúvidas, entre em contato com o Departamento de Recursos Humanos.\n\nAtenciosamente,\nRecursos Humanos'
-  );
+  const [emailSubject, setEmailSubject] = useState('');
+  const [emailBody, setEmailBody] = useState('');
+
+  // Tipo de holerite (11 Mensal, 31 Adiantamento 13º, 32 13º Integral, 91 Adiantamento Salarial)
+  const [payrollType, setPayrollType] = useState(searchParams.get('type') || '11');
+  const [payrollTypes, setPayrollTypes] = useState(DEFAULT_PAYROLL_TYPES);
+  const [typeCounts, setTypeCounts] = useState({});
+  const [templatesByType, setTemplatesByType] = useState(null);
+  const [templatesDirty, setTemplatesDirty] = useState(false);
+  const [savingTemplates, setSavingTemplates] = useState(false);
   
   // Estados para job em background
   const [activeJobId, setActiveJobId] = useState(null);
@@ -53,32 +74,9 @@ const PayrollSender = () => {
   };
   const notifiedJobsRef = useRef(getInitialNotifiedJobs());
   
-  // Múltiplos templates de mensagem para randomização (8 templates)
-  const [messageTemplate1, setMessageTemplate1] = useState(
-    'Olá {nome}, segue seu holerite de {mes_anterior}. A senha para abrir o arquivo são os 4 primeiros dígitos do seu CPF. Esta é uma mensagem automática, em caso de dúvidas contate o RH. Por favor, confirme o recebimento com um 👍'
-  );
-  const [messageTemplate2, setMessageTemplate2] = useState(
-    'Prezado(a) {nome}, está disponível seu holerite de {mes_anterior}. Para abrir o documento, utilize os 4 primeiros dígitos do seu CPF como senha. Qualquer dúvida, entre em contato com o Recursos Humanos. Responda "OK" quando visualizar! 📄'
-  );
-  const [messageTemplate3, setMessageTemplate3] = useState(
-    'Oi {nome}! Seu holerite referente ao período de {mes_anterior} já está disponível. A senha de acesso é composta pelos 4 primeiros números do seu CPF. Em caso de dúvidas, procure o setor de RH. Confirme o recebimento respondendo "Recebi" ✅'
-  );
-  const [messageTemplate4, setMessageTemplate4] = useState(
-    'Olá {nome}, encaminhamos o holerite do mês {mes_anterior}. Utilize os 4 primeiros dígitos do CPF para acessar o arquivo. Caso tenha alguma dúvida, favor contatar o departamento de RH. Aguardamos sua confirmação de recebimento! 📩'
-  );
-  const [messageTemplate5, setMessageTemplate5] = useState(
-    'Bom dia {nome}! Segue em anexo seu contracheque referente a {mes_anterior}. Para acessar, use os 4 primeiros dígitos do CPF como senha. Qualquer questão, estamos à disposição no RH. Por gentileza, reaja com ❤️ ao receber'
-  );
-  const [messageTemplate6, setMessageTemplate6] = useState(
-    'Oi {nome}, tudo bem? Seu holerite de {mes_anterior} já foi processado e está anexo nesta mensagem. Senha: 4 primeiros números do CPF. Dúvidas? Fale com o RH! Manda um "Valeu!" pra confirmar que recebeu 😊'
-  );
-  const [messageTemplate7, setMessageTemplate7] = useState(
-    'Prezado(a) {nome}, encaminhamos o comprovante de pagamento de {mes_anterior}. O arquivo está protegido com os 4 primeiros dígitos do seu CPF. Para esclarecimentos, procure o departamento pessoal. Confirme o recebimento com 👍 ou "Recebido"'
-  );
-  const [messageTemplate8, setMessageTemplate8] = useState(
-    'Olá {nome}! Disponibilizamos seu holerite do período {mes_anterior}. A senha de acesso corresponde aos 4 primeiros números do CPF cadastrado. Em caso de necessidade, contate o RH. Reaja com ✅ para confirmar que visualizou'
-  );
-  
+  // Até 8 textos de WhatsApp por tipo; o sistema sorteia um para cada envio
+  const [whatsappTemplates, setWhatsappTemplates] = useState(Array(MAX_WHATSAPP_TEMPLATES).fill(''));
+
   // Estados para envio individual
   const [individualSending, setIndividualSending] = useState({});
   const [manualPhone, setManualPhone] = useState('');
@@ -122,7 +120,86 @@ const PayrollSender = () => {
         queuesIntervalRef.current = null;
       }
     };
-  }, [monthFilter, sendChannel, resendEmployeeId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [monthFilter, sendChannel, resendEmployeeId, payrollType]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    loadMessageTemplates();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Ao trocar de tipo (ou ao carregar os textos), mostrar os textos daquele tipo
+  useEffect(() => {
+    if (!templatesByType) return;
+    const entry = templatesByType[payrollType] || {};
+    setWhatsappTemplates(padTemplates(entry.whatsapp));
+    setEmailSubject(entry.email_subject || '');
+    setEmailBody(entry.email_body || '');
+    setTemplatesDirty(false);
+  }, [templatesByType, payrollType]);
+
+  const loadMessageTemplates = async () => {
+    try {
+      const response = await api.get('/payrolls/message-templates');
+      if (response.data.types?.length) setPayrollTypes(response.data.types);
+      setTemplatesByType(response.data.templates || {});
+    } catch (error) {
+      console.error('Erro ao carregar textos de envio:', error);
+      toast.error('Erro ao carregar os textos de envio');
+    }
+  };
+
+  const currentTypeLabel = payrollTypes.find(t => t.code === payrollType)?.label || payrollType;
+
+  const handleChangePayrollType = (code) => {
+    if (code === payrollType) return;
+    if (templatesDirty && !window.confirm('Os textos alterados deste tipo não foram salvos e serão descartados. Continuar?')) {
+      return;
+    }
+    setPayrollType(code);
+    setMonthFilter('');
+    setSelectedFiles([]);
+  };
+
+  const updateWhatsappTemplate = (index, value) => {
+    setWhatsappTemplates(prev => prev.map((text, i) => (i === index ? value : text)));
+    setTemplatesDirty(true);
+  };
+
+  const handleSaveTemplates = async () => {
+    try {
+      setSavingTemplates(true);
+      const payload = {
+        payroll_type: payrollType,
+        whatsapp: whatsappTemplates.filter(t => t && t.trim()),
+        email_subject: emailSubject,
+        email_body: emailBody,
+      };
+      const response = await api.post('/payrolls/message-templates', payload);
+      setTemplatesByType(prev => ({ ...(prev || {}), [payrollType]: response.data.templates }));
+      toast.success(`Textos de ${currentTypeLabel} salvos`);
+    } catch (error) {
+      console.error('Erro ao salvar textos:', error);
+      toast.error(error.response?.data?.detail || 'Erro ao salvar textos');
+    } finally {
+      setSavingTemplates(false);
+    }
+  };
+
+  const handleResetTemplates = async () => {
+    if (!window.confirm(`Restaurar os textos padrão de ${currentTypeLabel}? Os textos salvos deste tipo serão substituídos.`)) {
+      return;
+    }
+    try {
+      setSavingTemplates(true);
+      const response = await api.post('/payrolls/message-templates/reset', { payroll_type: payrollType });
+      setTemplatesByType(prev => ({ ...(prev || {}), [payrollType]: response.data.templates }));
+      toast.success('Textos padrão restaurados');
+    } catch (error) {
+      console.error('Erro ao restaurar textos:', error);
+      toast.error(error.response?.data?.detail || 'Erro ao restaurar textos');
+    } finally {
+      setSavingTemplates(false);
+    }
+  };
 
   // Função para fazer polling do status do job
   const pollJobStatus = async (jobId) => {
@@ -192,12 +269,14 @@ const PayrollSender = () => {
       setLoading(true);
       const query = new URLSearchParams();
       if (monthFilter) query.set('month', monthFilter);
+      query.set('payroll_type', payrollType);
       query.set('channel', sendChannel);
       if (resendEmployeeId) query.set('resend_employee_id', resendEmployeeId);
       const params = query.toString() ? `?${query.toString()}` : '';
       const response = await api.get(`/payrolls/processed${params}`);
       setPayrollFiles(response.data.files || []);
       setStatistics(response.data.statistics || {});
+      setTypeCounts(response.data.type_counts || {});
       
       // Extrair meses disponíveis para o filtro
       if (!monthFilter) {
@@ -338,10 +417,12 @@ const PayrollSender = () => {
       return;
     }
 
-    const templates = [
-      messageTemplate1, messageTemplate2, messageTemplate3, messageTemplate4,
-      messageTemplate5, messageTemplate6, messageTemplate7, messageTemplate8
-    ].filter(t => t && t.trim());
+    const templates = whatsappTemplates.filter(t => t && t.trim());
+
+    if (selectedFiles.some(file => file.payroll_type !== payrollType)) {
+      toast.error(`Há arquivos selecionados que não são do tipo ${currentTypeLabel}`);
+      return;
+    }
     
     if (sendChannel === 'whatsapp' && templates.length === 0) {
       toast.error('Preencha pelo menos um template de mensagem');
@@ -365,6 +446,7 @@ const PayrollSender = () => {
       const timeStr = hours > 0 ? `${hours}h ${minutes}min` : `${minutes}min`;
       
       const confirmMessage = `⚠️ SISTEMA ANTI-SOFTBAN AVANÇADO ⚠️\n\n` +
+        `Tipo: ${currentTypeLabel}\n` +
         `Arquivos a enviar: ${selectedFiles.length}\n` +
         `Templates ativos: ${templates.length}\n\n` +
         `PROTEÇÕES:\n` +
@@ -402,11 +484,13 @@ const PayrollSender = () => {
             selected_files: filesToSend,
             subject_template: emailSubject,
             body_template: emailBody,
+            payroll_type: payrollType,
             force_resend: Boolean(resendEmployeeId)
           }
         : {
             selected_files: filesToSend,
             message_templates: templates,
+            payroll_type: payrollType,
             force_resend: Boolean(resendEmployeeId)
           };
       const response = await api.post(endpoint, payload);
@@ -680,6 +764,36 @@ const PayrollSender = () => {
         {/* Filtros */}
         <div className={`${config.classes.card} p-4 rounded-lg shadow mb-6 ${config.classes.border}`}>
           <h3 className={`text-lg font-medium ${config.classes.text} mb-4`}>Filtros</h3>
+          <div className="mb-4">
+            <span className={`block text-sm font-medium ${config.classes.text} mb-2`}>Tipo de holerite</span>
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Tipo de holerite">
+              {payrollTypes.map(type => {
+                const active = type.code === payrollType;
+                const count = typeCounts[type.code] || 0;
+                return (
+                  <button
+                    key={type.code}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => handleChangePayrollType(type.code)}
+                    className={`px-3 py-2 rounded-md text-sm font-medium border transition-colors ${
+                      active
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                    }`}
+                  >
+                    {type.label}
+                    <span className={`ml-2 inline-block min-w-[1.5rem] px-1.5 rounded-full text-xs ${
+                      active ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-600'
+                    }`}>
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <div className="flex flex-wrap gap-4">
             <div className="flex-1 min-w-64">
               <label htmlFor="monthFilter" className={`block text-sm font-medium ${config.classes.text} mb-2`}>
@@ -714,7 +828,7 @@ const PayrollSender = () => {
           
           {monthFilter && (
             <div className="mt-2 text-sm text-gray-600">
-              Mostrando apenas holerites de: <strong>{monthFilter}</strong>
+              Mostrando apenas {currentTypeLabel} de: <strong>{monthFilter}</strong>
             </div>
           )}
         </div>
@@ -766,130 +880,62 @@ const PayrollSender = () => {
               </span>
             </div>
 
-            {sendChannel === 'whatsapp' ? (
-            <div className="mb-4 space-y-4">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  📝 Templates de Mensagem (o sistema sorteará entre eles para cada envio)
-                </label>
-                <p className="text-xs text-gray-500 mb-3">
-                  Preencha 2 ou mais templates diferentes. O sistema escolherá aleatoriamente qual usar para cada colaborador.
-                  <br />
-                  Variáveis: {'{nome}'} (nome completo), {'{primeiro_nome}'} (só primeiro nome)
+                <h4 className="text-sm font-semibold text-gray-800">
+                  Textos de envio: {currentTypeLabel} ({sendChannel === 'email' ? 'e-mail' : 'WhatsApp'})
+                </h4>
+                <p className="text-xs text-gray-500">
+                  Cada tipo de holerite tem seus próprios textos, salvos no sistema.
+                  {templatesDirty && <span className="ml-1 font-medium text-amber-600">Alterações não salvas.</span>}
                 </p>
               </div>
-
-              <div>
-                <label htmlFor="template1" className="block text-xs font-medium text-gray-600 mb-1">
-                  Template 1 ⭐ (obrigatório)
-                </label>
-                <textarea
-                  id="template1"
-                  value={messageTemplate1}
-                  onChange={(e) => setMessageTemplate1(e.target.value)}
-                  rows={2}
-                  className="block w-full text-sm border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="Ex: Olá {nome}, segue seu holerite... Confirme com 👍"
-                />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleResetTemplates}
+                  disabled={savingTemplates || !templatesByType}
+                  className="px-3 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
+                >
+                  Restaurar padrão
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveTemplates}
+                  disabled={savingTemplates || !templatesDirty}
+                  className="px-3 py-2 rounded-md text-sm font-medium text-white bg-green-600 hover:bg-green-700 disabled:opacity-50"
+                >
+                  {savingTemplates ? 'Salvando...' : 'Salvar textos'}
+                </button>
               </div>
+            </div>
 
-              <div>
-                <label htmlFor="template2" className="block text-xs font-medium text-gray-600 mb-1">
-                  Template 2 (opcional)
-                </label>
-                <textarea
-                  id="template2"
-                  value={messageTemplate2}
-                  onChange={(e) => setMessageTemplate2(e.target.value)}
-                  rows={2}
-                  className="block w-full text-sm border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="Ex: Prezado(a) {nome}, está disponível seu holerite..."
-                />
-              </div>
+            <p className="text-xs text-gray-500 mb-3">
+              Variáveis: {'{nome}'} (nome completo), {'{primeiro_nome}'}, {'{tipo}'} (ex.: "adiantamento do 13º salário"),
+              {' '}{'{competencia}'} / {'{mes_anterior}'} (ex.: "novembro de 2026"), {'{mes}'}, {'{ano}'}
+            </p>
 
-              <div>
-                <label htmlFor="template3" className="block text-xs font-medium text-gray-600 mb-1">
-                  Template 3 (opcional)
-                </label>
-                <textarea
-                  id="template3"
-                  value={messageTemplate3}
-                  onChange={(e) => setMessageTemplate3(e.target.value)}
-                  rows={2}
-                  className="block w-full text-sm border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="Ex: Oi {nome}! Seu holerite referente ao período..."
-                />
-              </div>
-
-              <div>
-                <label htmlFor="template4" className="block text-xs font-medium text-gray-600 mb-1">
-                  Template 4 (opcional)
-                </label>
-                <textarea
-                  id="template4"
-                  value={messageTemplate4}
-                  onChange={(e) => setMessageTemplate4(e.target.value)}
-                  rows={2}
-                  className="block w-full text-sm border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="Ex: Prezado(a) {nome}, encaminhamos o holerite... Responda 'OK'!"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="template5" className="block text-xs font-medium text-gray-600 mb-1">
-                  Template 5 (opcional)
-                </label>
-                <textarea
-                  id="template5"
-                  value={messageTemplate5}
-                  onChange={(e) => setMessageTemplate5(e.target.value)}
-                  rows={2}
-                  className="block w-full text-sm border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="Ex: Bom dia {nome}! Segue em anexo seu contracheque..."
-                />
-              </div>
-
-              <div>
-                <label htmlFor="template6" className="block text-xs font-medium text-gray-600 mb-1">
-                  Template 6 (opcional)
-                </label>
-                <textarea
-                  id="template6"
-                  value={messageTemplate6}
-                  onChange={(e) => setMessageTemplate6(e.target.value)}
-                  rows={2}
-                  className="block w-full text-sm border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="Ex: Oi {nome}, tudo bem? Seu holerite de..."
-                />
-              </div>
-
-              <div>
-                <label htmlFor="template7" className="block text-xs font-medium text-gray-600 mb-1">
-                  Template 7 (opcional)
-                </label>
-                <textarea
-                  id="template7"
-                  value={messageTemplate7}
-                  onChange={(e) => setMessageTemplate7(e.target.value)}
-                  rows={2}
-                  className="block w-full text-sm border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="Ex: Prezado(a) {nome}, encaminhamos o comprovante..."
-                />
-              </div>
-
-              <div>
-                <label htmlFor="template8" className="block text-xs font-medium text-gray-600 mb-1">
-                  Template 8 (opcional)
-                </label>
-                <textarea
-                  id="template8"
-                  value={messageTemplate8}
-                  onChange={(e) => setMessageTemplate8(e.target.value)}
-                  rows={2}
-                  className="block w-full text-sm border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="Ex: Oi {nome}! Disponibilizamos seu holerite... Reaja com ✅"
-                />
-              </div>
+            {sendChannel === 'whatsapp' ? (
+            <div className="mb-4 space-y-4">
+              <p className="text-xs text-gray-500">
+                Preencha 2 ou mais textos diferentes. O sistema escolherá aleatoriamente qual usar para cada colaborador.
+              </p>
+              {whatsappTemplates.map((text, index) => (
+                <div key={index}>
+                  <label htmlFor={`template${index + 1}`} className="block text-xs font-medium text-gray-600 mb-1">
+                    Texto {index + 1} {index === 0 ? '⭐ (obrigatório)' : '(opcional)'}
+                  </label>
+                  <textarea
+                    id={`template${index + 1}`}
+                    value={text}
+                    onChange={(e) => updateWhatsappTemplate(index, e.target.value)}
+                    rows={2}
+                    maxLength={4000}
+                    className="block w-full text-sm border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
+                    placeholder="Ex: Olá {nome}, segue seu {tipo} de {competencia}... Confirme com 👍"
+                  />
+                </div>
+              ))}
             </div>
             ) : (
               <div className="mb-4 space-y-4">
@@ -902,7 +948,7 @@ const PayrollSender = () => {
                     type="text"
                     maxLength={200}
                     value={emailSubject}
-                    onChange={(event) => setEmailSubject(event.target.value)}
+                    onChange={(event) => { setEmailSubject(event.target.value); setTemplatesDirty(true); }}
                     className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
                   />
                 </div>
@@ -915,12 +961,9 @@ const PayrollSender = () => {
                     rows={8}
                     maxLength={10000}
                     value={emailBody}
-                    onChange={(event) => setEmailBody(event.target.value)}
+                    onChange={(event) => { setEmailBody(event.target.value); setTemplatesDirty(true); }}
                     className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
                   />
-                  <p className="mt-1 text-xs text-gray-500">
-                    Variáveis disponíveis: {'{nome}'}, {'{primeiro_nome}'}, {'{competencia}'}.
-                  </p>
                 </div>
               </div>
             )}
@@ -938,7 +981,7 @@ const PayrollSender = () => {
               ) : (
                 <>
                   <PaperAirplaneIcon className="h-4 w-4 mr-2" />
-                  Enviar {selectedFiles.length} holerite(s) por {sendChannel === 'email' ? 'e-mail' : 'WhatsApp'}
+                  Enviar {selectedFiles.length} arquivo(s) de {currentTypeLabel} por {sendChannel === 'email' ? 'e-mail' : 'WhatsApp'}
                 </>
               )}
             </button>
@@ -978,6 +1021,11 @@ const PayrollSender = () => {
                             <span>ID: {file.unique_id}</span>
                             <span>{formatFileSize(file.size)}</span>
                             <span>{file.month_year}</span>
+                            {file.payroll_type_label && (
+                              <span className="px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700">
+                                {file.payroll_type_label}
+                              </span>
+                            )}
                           </div>
                         </div>
                         

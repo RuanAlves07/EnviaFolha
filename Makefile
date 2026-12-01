@@ -5,7 +5,7 @@
 .PHONY: help build test push deploy clean logs status
 
 # Variáveis
-DOCKER_USERNAME ?= lucasplcorrea
+DOCKER_USERNAME ?= ruanalves07
 BACKEND_IMAGE = $(DOCKER_USERNAME)/nexo-rh-backend
 FRONTEND_IMAGE = $(DOCKER_USERNAME)/nexo-rh-frontend
 TAG ?= latest
@@ -18,8 +18,8 @@ help: ## Mostrar esta ajuda
 
 build: ## Build local das imagens (para teste)
 	@echo "🔨 Building imagens..."
-	cd backend && docker build -f Dockerfile.prod -t $(BACKEND_IMAGE):$(TAG) .
-	cd frontend && docker build -f Dockerfile.prod -t $(FRONTEND_IMAGE):$(TAG) .
+	cd backend && docker buildx build --load -f Dockerfile.prod -t $(BACKEND_IMAGE):$(TAG) .
+	cd frontend && docker buildx build --load -f Dockerfile.prod -t $(FRONTEND_IMAGE):$(TAG) .
 	@echo "✅ Build concluído!"
 
 test: ## Testar build localmente

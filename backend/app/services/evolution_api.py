@@ -8,6 +8,7 @@ import logging
 from typing import Optional, Dict, Any
 from ..core.config import settings
 from .phone_validator import PhoneValidator
+from .payroll_types import build_replacements, render_template
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +139,8 @@ class EvolutionAPIService:
 
     async def send_payroll_message(self, phone: str, employee_name: str,
                                  file_path: str, month_year: str,
-                                 message_template: str = None) -> Dict[str, Any]:
+                                 message_template: str = None,
+                                 payroll_type: str = None) -> Dict[str, Any]:
         """
         Envia holerite em uma única mensagem (otimizado)
 
@@ -165,41 +167,17 @@ class EvolutionAPIService:
                 return {"success": False, "message": "Erro ao processar arquivo"}
 
             # Mensagem: usar template customizada ou padrão
+            replacements = build_replacements(employee_name, month_year, payroll_type)
             if message_template:
-                # Substituir placeholders na mensagem customizada
-                first_name = employee_name.split()[0] if employee_name else "Colaborador"
-
-                # Formatar mês/ano para exibição humanizada
-                # Pode vir em dois formatos:
-                # 1. "outubro_2025" (formato original do processamento)
-                # 2. "2025-10" (formato do banco de dados)
-                if '_' in month_year:
-                    # Formato: outubro_2025 -> "outubro de 2025"
-                    month_formatted = month_year.replace('_', ' de ')
-                elif '-' in month_year and len(month_year) == 7:
-                    # Formato: 2025-10 -> "outubro de 2025"
-                    year, month_num = month_year.split('-')
-                    month_names = {
-                        '01': 'janeiro', '02': 'fevereiro', '03': 'março', '04': 'abril',
-                        '05': 'maio', '06': 'junho', '07': 'julho', '08': 'agosto',
-                        '09': 'setembro', '10': 'outubro', '11': 'novembro', '12': 'dezembro'
-                    }
-                    month_name = month_names.get(month_num, f'mês {month_num}')
-                    month_formatted = f"{month_name} de {year}"
-                else:
-                    # Formato desconhecido, usar como está
-                    month_formatted = month_year
-
-                caption = (message_template
-                          .replace('{nome}', employee_name)
-                          .replace('{primeiro_nome}', first_name)
-                          .replace('{mes_anterior}', month_formatted))
+                caption = render_template(message_template, replacements)
             else:
-                # Mensagem padrão simples (caso nenhum template seja fornecido)
-                caption = (f"Olá {employee_name}, segue seu holerite referente a {month_year.replace('_', ' ')}. "
-                          f"A senha para abrir o arquivo são os 4 primeiros dígitos do seu CPF. "
-                          f"Esta é uma mensagem automática, em caso de dúvidas contate o RH. "
-                          f"Por favor, confirme o recebimento com um 👍")
+                caption = render_template(
+                    "Olá {nome}, segue seu {tipo} referente a {competencia}. "
+                    "A senha para abrir o arquivo são os 4 primeiros dígitos do seu CPF. "
+                    "Esta é uma mensagem automática, em caso de dúvidas contate o RH. "
+                    "Por favor, confirme o recebimento com um 👍",
+                    replacements,
+                )
 
             url = f"{self.server_url}/message/sendMedia/{self.instance_name}"
 
