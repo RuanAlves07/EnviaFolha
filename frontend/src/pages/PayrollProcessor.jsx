@@ -285,8 +285,8 @@ const PayrollProcessor = () => {
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="11">11 - Mensal</option>
-              <option value="31">31 - Adiantamento 13º</option>
-              <option value="32">32 - 13º Integral</option>
+              <option value="31">31 - 13° - Primeira Parcela</option>
+              <option value="32">32 - 13º - Segunda parcela</option>
               <option value="91">91 - Adiantamento Salarial</option>
             </select>
           </div>
