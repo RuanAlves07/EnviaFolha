@@ -165,7 +165,7 @@ Sistema completo para envio automatizado de holerites e comunicados via WhatsApp
 - Clique no botão "Atualizar Status"
 - Verifique se o arquivo `execution_status.json` existe
 
-## 📞 Suporte
+## Suporte
 
 Para dúvidas ou problemas:
 1. Verifique os logs de execução
