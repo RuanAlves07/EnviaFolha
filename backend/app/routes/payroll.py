@@ -25,6 +25,7 @@ from app.routes.base import BaseRouter
 from app.models.payroll import PayrollPeriod, PayrollData, PayrollProcessingLog
 from app.models.payroll_send import PayrollSend
 from app.services.payroll_email_queue import get_email_job, start_email_job
+from app.services import payroll_delivery_void
 from app.services.payroll_message_templates import get_all_templates, reset_templates, save_templates
 from app.services.payroll_types import PAYROLL_TYPES, payroll_type_from_filename, payroll_type_label
 
@@ -283,6 +284,42 @@ class PayrollRouter(BaseRouter):
         files.sort(key=lambda item: item.get('created_at', ''), reverse=True)
         return files
 
+    @staticmethod
+    def _find_already_sent(processed_files) -> dict:
+        """Arquivos recém-gerados com o mesmo nome de um envio válido já registrado.
+
+        Eles não aparecem em "Enviar holerites": normalmente indica tipo ou mês
+        de competência escolhido errado no processamento.
+        """
+        names = {
+            os.path.basename(str(f.get('filename') or '')).lower()
+            for f in processed_files if f.get('filename')
+        }
+        if not names:
+            return {'count': 0, 'files': [], 'last_sent_at': None}
+        db = SessionLocal()
+        try:
+            rows = db.query(PayrollSend.file_path, PayrollSend.sent_at).filter(
+                PayrollSend.status.in_(['accepted', 'sent'])
+            ).all()
+        finally:
+            db.close()
+        hits = {}
+        for row in rows:
+            name = os.path.basename(row.file_path or '').lower()
+            if name in names:
+                previous = hits.get(name)
+                if row.sent_at and (previous is None or row.sent_at > previous):
+                    hits[name] = row.sent_at
+                else:
+                    hits.setdefault(name, previous)
+        dates = [d for d in hits.values() if d]
+        return {
+            'count': len(hits),
+            'files': sorted(hits)[:20],
+            'last_sent_at': max(dates).isoformat() if dates else None,
+        }
+
     def handle_process_payroll_file(self):
         """Processa PDF consolidado de holerites e segmenta por colaborador."""
         try:
@@ -331,6 +368,7 @@ class PayrollRouter(BaseRouter):
             )
 
             if result.get('success'):
+                result['already_sent'] = self._find_already_sent(result.get('files') or [])
                 self.send_json_response(result, 200)
             else:
                 self.send_json_response(result, 400)
@@ -491,6 +529,10 @@ class PayrollRouter(BaseRouter):
             self.handle_save_message_templates()
         elif path == '/api/v1/payrolls/message-templates/reset':
             self.handle_reset_message_templates()
+        elif path == '/api/v1/payrolls/deliveries/void-preview':
+            self.handle_void_deliveries(execute=False)
+        elif path == '/api/v1/payrolls/deliveries/void':
+            self.handle_void_deliveries(execute=True)
         else:
             self.send_error('Endpoint não encontrado', 404)
 
@@ -850,6 +892,7 @@ class PayrollRouter(BaseRouter):
                 }
             finally:
                 db.close()
+            delivered_names = {name for _, name in successful_deliveries}
 
             def matches_filters(file_info, check_type=True):
                 if month_filter and str(file_info.get('month_year', '')).lower() != month_filter:
@@ -886,7 +929,8 @@ class PayrollRouter(BaseRouter):
                                 'month_year': f'{period[2]}-{period[1]:02d}',
                                 'payroll_type': period[0],
                             }
-                            if matches_filters(sent_info):
+                            # Envio invalidado não conta, mesmo com o arquivo na pasta.
+                            if filename.lower() in delivered_names and matches_filters(sent_info):
                                 sent_names.add(filename.lower())
             already_sent = len(sent_names)
 
@@ -927,22 +971,17 @@ class PayrollRouter(BaseRouter):
     def handle_list_payroll_periods(self):
         try:
             # Os arquivos enviados por WhatsApp são movidos para a pasta de
-            # enviados; os enviados por e-mail continuam em processed, mas ficam
-            # registrados em payroll_sends. Ambos contam como enviados.
+            # enviados; os enviados por e-mail continuam em processed. Em ambos
+            # os casos, o que define "enviado" é haver um envio válido registrado
+            # em payroll_sends (um envio invalidado volta a contar como pendente).
             inventory = {}
-            sent_in_folder = {}
-            sources = [(d, False) for d in self._get_processed_base_dirs()]
-            sources += [(d, True) for d in self._get_sent_base_dirs()]
-            for base_dir, is_sent_dir in sources:
+            for base_dir in self._get_processed_base_dirs() + self._get_sent_base_dirs():
                 for root, _, filenames in os.walk(base_dir):
                     for filename in filenames:
                         parsed_period = self._parse_period_from_filename(filename)
                         if not parsed_period:
                             continue
-                        key = filename.lower()
-                        inventory.setdefault(parsed_period, set()).add(key)
-                        if is_sent_dir:
-                            sent_in_folder.setdefault(parsed_period, set()).add(key)
+                        inventory.setdefault(parsed_period, set()).add(filename.lower())
 
             delivered = set()
             db = SessionLocal()
@@ -956,10 +995,7 @@ class PayrollRouter(BaseRouter):
 
             periods = []
             for (payroll_type, month, year), filenames in inventory.items():
-                sent = {
-                    name for name in filenames
-                    if name in delivered or name in sent_in_folder.get((payroll_type, month, year), set())
-                }
+                sent = {name for name in filenames if name in delivered}
                 periods.append({
                     'folder': f'{self.PAYROLL_TYPE_DIRS[payroll_type]}_{month:02d}_{year}',
                     'file_count': len(filenames),
@@ -1153,6 +1189,34 @@ class PayrollRouter(BaseRouter):
             self.send_json_response({'success': False, 'detail': str(ex)}, 400)
         except Exception as ex:
             self.send_json_response({'success': False, 'detail': f'Erro ao restaurar textos: {str(ex)}'}, 500)
+
+    def handle_void_deliveries(self, execute: bool):
+        """Prévia ou invalidação dos envios de um tipo/competência (somente admin)."""
+        user = self.handler.get_authenticated_user()
+        if not user or not user.is_admin:
+            self.send_json_response({'success': False, 'error': 'Apenas administradores podem invalidar envios'}, 403)
+            return
+        data = self.get_request_data()
+        db = None
+        try:
+            filters = payroll_delivery_void.parse_filters(data)
+            db = SessionLocal()
+            if execute:
+                summary = payroll_delivery_void.void_deliveries(db, filters, data.get('reason'), user)
+            else:
+                summary = payroll_delivery_void.summarize(
+                    payroll_delivery_void.find_deliveries(db, filters), filters
+                )
+            self.send_json_response({'success': True, 'executed': execute, **summary})
+        except ValueError as ex:
+            self.send_json_response({'success': False, 'error': str(ex)}, 400)
+        except Exception as ex:
+            if db is not None:
+                db.rollback()
+            self.send_json_response({'success': False, 'error': f'Erro ao invalidar envios: {str(ex)}'}, 500)
+        finally:
+            if db is not None:
+                db.close()
 
     def handle_bulk_send_payrolls(self):
         try:

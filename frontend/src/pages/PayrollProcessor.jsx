@@ -12,9 +12,36 @@ import {
 } from '@heroicons/react/24/outline';
 import toast from 'react-hot-toast';
 import api from '../services/api';
+import { useAuth } from '../contexts/AuthContext';
+
+const PAYROLL_TYPE_LABELS = {
+  '11': 'Mensal',
+  '31': '13° - Primeira Parcela',
+  '32': '13° - Segunda Parcela',
+  '91': 'Adiantamento Salarial',
+};
+
+const formatDateTime = (value) => {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('pt-BR');
+};
+
+const formatDay = (value) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || '');
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : value;
+};
 
 const PayrollProcessor = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
+  // Invalidação de envios feitos por engano (ex.: PDF do 13º processado como Mensal)
+  const [voidPeriod, setVoidPeriod] = useState(null);
+  const [voidFilters, setVoidFilters] = useState({ sent_from: '', sent_to: '', channel: '' });
+  const [voidPreview, setVoidPreview] = useState(null);
+  const [voidReason, setVoidReason] = useState('');
+  const [voidLoading, setVoidLoading] = useState(false);
   const [uploadedFile, setUploadedFile] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -101,7 +128,16 @@ const PayrollProcessor = () => {
 
       console.log('📦 Resposta do processamento:', response.data);
       setProcessResult(response.data);
-      toast.success(`PDF processado! ${response.data.processed_count} holerites segmentados.`);
+      const alreadySent = response.data.already_sent?.count || 0;
+      if (alreadySent > 0) {
+        toast.error(
+          `${alreadySent} holerite(s) gerados já constam como enviados e não vão aparecer em "Enviar Holerites". Confira o tipo e o mês de competência.`,
+          { duration: 10000 }
+        );
+      } else {
+        toast.success(`PDF processado! ${response.data.processed_count} holerites segmentados.`);
+      }
+      loadAvailablePeriods();
     } catch (error) {
       console.error('Erro no processamento:', error);
       toast.error(error.response?.data?.detail || 'Erro ao processar PDF');
@@ -159,6 +195,70 @@ const PayrollProcessor = () => {
       toast.error('Erro ao gerar ZIP para download');
     } finally {
       setProcessing(false);
+    }
+  };
+
+  const voidPayload = (period, filters) => ({
+    payroll_type: period.payroll_type,
+    month: period.month,
+    year: period.year,
+    channel: filters.channel || null,
+    sent_from: filters.sent_from || null,
+    sent_to: filters.sent_to || null,
+  });
+
+  const loadVoidPreview = async (period, filters) => {
+    setVoidLoading(true);
+    try {
+      const response = await api.post('/payrolls/deliveries/void-preview', voidPayload(period, filters));
+      setVoidPreview(response.data);
+    } catch (error) {
+      setVoidPreview(null);
+      toast.error(error.response?.data?.error || 'Erro ao carregar envios do período');
+    } finally {
+      setVoidLoading(false);
+    }
+  };
+
+  const openVoidModal = (period) => {
+    const filters = { sent_from: '', sent_to: '', channel: '' };
+    setVoidPeriod(period);
+    setVoidFilters(filters);
+    setVoidReason('');
+    setVoidPreview(null);
+    loadVoidPreview(period, filters);
+  };
+
+  const closeVoidModal = () => {
+    setVoidPeriod(null);
+    setVoidPreview(null);
+  };
+
+  const updateVoidFilter = (field, value) => {
+    const filters = { ...voidFilters, [field]: value };
+    setVoidFilters(filters);
+    loadVoidPreview(voidPeriod, filters);
+  };
+
+  const handleConfirmVoid = async () => {
+    if (!voidPreview?.total) return;
+    const label = `${PAYROLL_TYPE_LABELS[voidPeriod.payroll_type] || voidPeriod.payroll_type} ${String(voidPeriod.month).padStart(2, '0')}/${voidPeriod.year}`;
+    if (!window.confirm(`Invalidar ${voidPreview.total} envio(s) de ${label}? Eles voltarão a ficar pendentes e poderão ser enviados de novo.`)) {
+      return;
+    }
+    setVoidLoading(true);
+    try {
+      const response = await api.post('/payrolls/deliveries/void', {
+        ...voidPayload(voidPeriod, voidFilters),
+        reason: voidReason,
+      });
+      toast.success(`${response.data.total} envio(s) invalidados. Processe o PDF correto e envie novamente.`);
+      closeVoidModal();
+      loadAvailablePeriods();
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Erro ao invalidar envios');
+    } finally {
+      setVoidLoading(false);
     }
   };
 
@@ -235,6 +335,15 @@ const PayrollProcessor = () => {
                       <ArrowDownTrayIcon className="h-3.5 w-3.5 mr-1" />
                       Baixar ZIP completo
                     </button>
+                    {isAdmin && (period.sent_count ?? 0) > 0 && (
+                      <button
+                        onClick={() => openVoidModal(period)}
+                        disabled={processing}
+                        className="mt-2 w-full inline-flex items-center justify-center px-2 py-1.5 border border-red-200 text-xs font-medium rounded-md text-red-700 bg-white hover:bg-red-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                      >
+                        Invalidar envios
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -458,6 +567,31 @@ const PayrollProcessor = () => {
             </div>
           </div>
 
+          {processResult.already_sent?.count > 0 && (
+            <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-4">
+              <div className="flex">
+                <ExclamationTriangleIcon className="h-5 w-5 text-red-500 flex-shrink-0" />
+                <div className="ml-3 text-sm text-red-800">
+                  <h4 className="font-medium">
+                    {processResult.already_sent.count} holerite(s) gerados já constam como enviados
+                  </h4>
+                  <p className="mt-1">
+                    Arquivos com esses mesmos nomes já foram enviados
+                    {processResult.already_sent.last_sent_at ? ` (último envio em ${formatDateTime(processResult.already_sent.last_sent_at)})` : ''}.
+                    Por isso eles não aparecem em &quot;Enviar Holerites&quot;.
+                  </p>
+                  <ul className="mt-2 list-disc list-inside space-y-1">
+                    <li>Se o tipo ou o mês escolhido estiver errado, processe de novo com os valores corretos.</li>
+                    <li>
+                      Se o envio anterior estava errado (outro documento enviado com este nome), um administrador
+                      pode usar &quot;Invalidar envios&quot; no período em &quot;Períodos Processados&quot; e depois enviar este lote.
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Lista de arquivos processados */}
           {processResult.files && processResult.files.length > 0 && (
             <div className="space-y-2">
@@ -502,6 +636,106 @@ const PayrollProcessor = () => {
               >
                 Ir para Envio de Holerites
                 <ArrowRightIcon className="h-4 w-4 ml-2" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {voidPeriod && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-40 p-4">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-lg max-h-full overflow-y-auto p-6">
+            <h2 className="text-lg font-medium text-gray-900">
+              Invalidar envios: {PAYROLL_TYPE_LABELS[voidPeriod.payroll_type] || voidPeriod.payroll_type}{' '}
+              {String(voidPeriod.month).padStart(2, '0')}/{voidPeriod.year}
+            </h2>
+            <p className="mt-1 text-sm text-gray-600">
+              Use quando um lote foi enviado com o documento errado. Os envios escolhidos deixam de contar como
+              entregues (o histórico é mantido), e os holerites deste período voltam a poder ser enviados.
+              Nenhuma mensagem é enviada nesta etapa.
+            </p>
+
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="text-sm text-gray-700">
+                Enviados de
+                <input
+                  type="date"
+                  value={voidFilters.sent_from}
+                  onChange={(e) => updateVoidFilter('sent_from', e.target.value)}
+                  className="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm"
+                />
+              </label>
+              <label className="text-sm text-gray-700">
+                até
+                <input
+                  type="date"
+                  value={voidFilters.sent_to}
+                  onChange={(e) => updateVoidFilter('sent_to', e.target.value)}
+                  className="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm"
+                />
+              </label>
+              <label className="text-sm text-gray-700">
+                Canal
+                <select
+                  value={voidFilters.channel}
+                  onChange={(e) => updateVoidFilter('channel', e.target.value)}
+                  className="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm"
+                >
+                  <option value="">Todos</option>
+                  <option value="whatsapp">WhatsApp</option>
+                  <option value="email">E-mail</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="mt-4 rounded-md border border-gray-200 p-3 text-sm">
+              {voidLoading && !voidPreview ? (
+                <p className="text-gray-500">Carregando envios...</p>
+              ) : voidPreview ? (
+                <>
+                  <p className="font-medium text-gray-900">{voidPreview.total} envio(s) serão invalidados</p>
+                  {voidPreview.by_day?.length > 0 && (
+                    <ul className="mt-2 space-y-1 text-gray-700">
+                      {voidPreview.by_day.map((row) => (
+                        <li key={row.day}>
+                          {formatDay(row.day)}: {row.count}
+                          {' '}({Object.entries(row.channels).map(([channel, count]) => `${count} ${channel === 'email' ? 'e-mail' : 'WhatsApp'}`).join(', ')})
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              ) : (
+                <p className="text-gray-500">Sem dados.</p>
+              )}
+            </div>
+
+            <label className="mt-4 block text-sm text-gray-700">
+              Motivo (obrigatório)
+              <textarea
+                value={voidReason}
+                onChange={(e) => setVoidReason(e.target.value)}
+                rows={2}
+                maxLength={500}
+                placeholder="Ex.: PDF do 13º foi processado e enviado como Mensal"
+                className="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm"
+              />
+            </label>
+
+            <div className="mt-6 flex justify-end space-x-3">
+              <button
+                onClick={closeVoidModal}
+                disabled={voidLoading}
+                className="px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleConfirmVoid}
+                disabled={voidLoading || !voidPreview?.total || voidReason.trim().length < 10}
+                className="px-4 py-2 text-sm font-medium rounded-md text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Invalidar {voidPreview?.total || 0} envio(s)
               </button>
             </div>
           </div>
