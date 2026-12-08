@@ -119,12 +119,31 @@ const PayrollProcessor = () => {
     setProcessResult(null);
 
     try {
-      const response = await api.post('/payrolls/process', {
+      const payload = {
         uploadedFile,
         payrollType,
         month: parseInt(month),
         year: parseInt(year)
-      });
+      };
+      let response;
+      try {
+        response = await api.post('/payrolls/process', payload);
+      } catch (error) {
+        const data = error.response?.data;
+        if (error.response?.status !== 409 || data?.code !== 'competence_mismatch') {
+          throw error;
+        }
+        const proceed = window.confirm(
+          `${data.error}\n\nO cabeçalho do PDF indica outra competência ou outro tipo. ` +
+          'Se continuar, os holerites serão gravados e enviados com o tipo e o mês que você escolheu.\n\n' +
+          'Cancele e ajuste o tipo/mês, ou clique em OK para processar mesmo assim.'
+        );
+        if (!proceed) {
+          toast('Processamento cancelado. Ajuste o tipo e o mês de competência.');
+          return;
+        }
+        response = await api.post('/payrolls/process', { ...payload, confirm_mismatch: true });
+      }
 
       console.log('📦 Resposta do processamento:', response.data);
       setProcessResult(response.data);
@@ -140,7 +159,7 @@ const PayrollProcessor = () => {
       loadAvailablePeriods();
     } catch (error) {
       console.error('Erro no processamento:', error);
-      toast.error(error.response?.data?.detail || 'Erro ao processar PDF');
+      toast.error(error.response?.data?.detail || error.response?.data?.error || 'Erro ao processar PDF');
     } finally {
       setProcessing(false);
     }

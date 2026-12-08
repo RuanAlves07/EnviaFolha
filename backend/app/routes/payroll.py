@@ -25,7 +25,7 @@ from app.routes.base import BaseRouter
 from app.models.payroll import PayrollPeriod, PayrollData, PayrollProcessingLog
 from app.models.payroll_send import PayrollSend
 from app.services.payroll_email_queue import get_email_job, start_email_job
-from app.services import payroll_delivery_void
+from app.services import payroll_competence, payroll_delivery_void
 from app.services.payroll_message_templates import get_all_templates, reset_templates, save_templates
 from app.services.payroll_types import PAYROLL_TYPES, payroll_type_from_filename, payroll_type_label
 
@@ -355,6 +355,27 @@ class PayrollRouter(BaseRouter):
             if not file_path or not os.path.exists(file_path):
                 self.send_json_response({'success': False, 'error': 'Arquivo de upload não encontrado no servidor'}, 400)
                 return
+
+            # Confere a competência e o tipo impressos no PDF com o que foi escolhido.
+            # Só segue com divergência se o usuário confirmar explicitamente.
+            if not data.get('confirm_mismatch'):
+                try:
+                    detected = payroll_competence.detect_pdf(file_path)
+                except Exception:
+                    detected = None
+                problems = payroll_competence.find_mismatch(detected, payroll_type, month, year)
+                if problems:
+                    chosen = f'{payroll_type_label(payroll_type)} {month:02d}/{year}'
+                    found_type = payroll_type_label(detected['payroll_type']) if detected['payroll_type'] else detected['label']
+                    found = f"{found_type} {detected['month']:02d}/{detected['year']}"
+                    self.send_json_response({
+                        'success': False,
+                        'code': 'competence_mismatch',
+                        'problems': problems,
+                        'detected': detected,
+                        'error': f'O PDF é de {found}, mas foi escolhido {chosen}.',
+                    }, 409)
+                    return
 
             employees_payload = load_employees_data(include_inactive=True)
             employees = employees_payload.get('employees', [])
