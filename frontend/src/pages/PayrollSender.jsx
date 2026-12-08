@@ -717,7 +717,7 @@ const PayrollSender = () => {
         )}
 
         {/* Estatísticas */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-4 mb-6">
           <div className="bg-blue-50 p-4 rounded-lg">
             <div className="flex items-center">
               <DocumentTextIcon className="h-8 w-8 text-blue-600" />
@@ -759,7 +759,23 @@ const PayrollSender = () => {
               </div>
             </div>
           </div>
+
+          <div className="bg-gray-50 p-4 rounded-lg" title="Holerites que já foram enviados e por isso não aparecem na lista. Para reenviar, use o reenvio individual pela ficha do colaborador.">
+            <div className="flex items-center">
+              <PaperAirplaneIcon className="h-8 w-8 text-gray-500" />
+              <div className="ml-3">
+                <p className="text-sm font-medium text-gray-600">Já Enviados</p>
+                <p className="text-2xl font-bold text-gray-900">{statistics.already_sent || 0}</p>
+              </div>
+            </div>
+          </div>
         </div>
+
+        {!resendEmployeeId && (statistics.already_sent || 0) > 0 && (
+          <p className={`text-sm ${config.classes.textSecondary || 'text-gray-500'} -mt-3 mb-6`}>
+            {statistics.already_sent} holerite(s) deste filtro já foram enviados e não aparecem na lista abaixo.
+          </p>
+        )}
 
         {/* Filtros */}
         <div className={`${config.classes.card} p-4 rounded-lg shadow mb-6 ${config.classes.border}`}>

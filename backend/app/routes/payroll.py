@@ -851,18 +851,44 @@ class PayrollRouter(BaseRouter):
             finally:
                 db.close()
 
+            def matches_filters(file_info, check_type=True):
+                if month_filter and str(file_info.get('month_year', '')).lower() != month_filter:
+                    return False
+                if check_type and type_filter and file_info.get('payroll_type') != type_filter:
+                    return False
+                return True
+
             visible_files = []
-            already_sent = 0
+            sent_names = set()
             for file_info in files:
                 employee = file_info.get('associated_employee')
                 if resend_employee_id is not None:
                     if not employee or employee.get('id') != resend_employee_id:
                         continue
                 elif employee and (employee.get('id'), file_info.get('filename', '').lower()) in successful_deliveries:
-                    already_sent += 1
+                    if matches_filters(file_info):
+                        sent_names.add(file_info.get('filename', '').lower())
                     continue
                 visible_files.append(file_info)
             files = visible_files
+
+            # Arquivos enviados por WhatsApp saem de processed e vão para a pasta
+            # de enviados. Contá-los aqui deixa claro na tela por que o período
+            # mostra menos holerites do que foram processados.
+            if resend_employee_id is None:
+                for base_dir in self._get_sent_base_dirs():
+                    for root, _, filenames in os.walk(base_dir):
+                        for filename in filenames:
+                            period = self._parse_period_from_filename(filename)
+                            if not period:
+                                continue  # cópias renomeadas com carimbo de data
+                            sent_info = {
+                                'month_year': f'{period[2]}-{period[1]:02d}',
+                                'payroll_type': period[0],
+                            }
+                            if matches_filters(sent_info):
+                                sent_names.add(filename.lower())
+            already_sent = len(sent_names)
 
             # Tipos presentes antes do filtro de tipo, para montar o seletor na tela.
             type_counts = defaultdict(int)
@@ -900,25 +926,49 @@ class PayrollRouter(BaseRouter):
 
     def handle_list_payroll_periods(self):
         try:
+            # Os arquivos enviados por WhatsApp são movidos para a pasta de
+            # enviados; os enviados por e-mail continuam em processed, mas ficam
+            # registrados em payroll_sends. Ambos contam como enviados.
             inventory = {}
-            for base_dir in self._get_processed_base_dirs() + self._get_sent_base_dirs():
+            sent_in_folder = {}
+            sources = [(d, False) for d in self._get_processed_base_dirs()]
+            sources += [(d, True) for d in self._get_sent_base_dirs()]
+            for base_dir, is_sent_dir in sources:
                 for root, _, filenames in os.walk(base_dir):
                     for filename in filenames:
                         parsed_period = self._parse_period_from_filename(filename)
                         if not parsed_period:
                             continue
-                        inventory.setdefault(parsed_period, set()).add(filename)
+                        key = filename.lower()
+                        inventory.setdefault(parsed_period, set()).add(key)
+                        if is_sent_dir:
+                            sent_in_folder.setdefault(parsed_period, set()).add(key)
 
-            periods = [
-                {
+            delivered = set()
+            db = SessionLocal()
+            try:
+                rows = db.query(PayrollSend.file_path).filter(
+                    PayrollSend.status.in_(['accepted', 'sent'])
+                ).all()
+                delivered = {os.path.basename(row.file_path or '').lower() for row in rows}
+            finally:
+                db.close()
+
+            periods = []
+            for (payroll_type, month, year), filenames in inventory.items():
+                sent = {
+                    name for name in filenames
+                    if name in delivered or name in sent_in_folder.get((payroll_type, month, year), set())
+                }
+                periods.append({
                     'folder': f'{self.PAYROLL_TYPE_DIRS[payroll_type]}_{month:02d}_{year}',
                     'file_count': len(filenames),
+                    'sent_count': len(sent),
+                    'pending_count': len(filenames) - len(sent),
                     'payroll_type': payroll_type,
                     'month': month,
                     'year': year,
-                }
-                for (payroll_type, month, year), filenames in inventory.items()
-            ]
+                })
 
             periods.sort(key=lambda p: (p['year'], p['month']), reverse=True)
             self.send_json_response({'success': True, 'periods': periods})
