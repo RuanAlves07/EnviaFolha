@@ -20,6 +20,7 @@ from app.models.send_queue import SendQueue, SendQueueItem
 from app.models.payroll_send import PayrollSend
 from app.services.evolution_api import EvolutionAPIService
 from app.services.instance_manager import get_instance_manager
+from app.services.payroll_delivery_void import available_delivery_key
 from app.services.payroll_types import payroll_type_from_filename
 from app.services.phone_validator import PhoneValidator
 from app.services.queue_manager import QueueManagerService
@@ -267,6 +268,7 @@ def _run_send_loop(queue_id: str, items: List[Dict], templates: List[str]) -> No
                             delivery_key = hashlib.sha256(delivery_key_source.encode('utf-8')).hexdigest()
                             if force_resend:
                                 delivery_key = f'{delivery_key}:{uuid.uuid4().hex[:12]}'
+                            delivery_key = available_delivery_key(local_db, delivery_key)
                             delivery = PayrollSend(
                                 user_id=user_id,
                                 employee_id=employee_id,
@@ -290,7 +292,8 @@ def _run_send_loop(queue_id: str, items: List[Dict], templates: List[str]) -> No
                                     queue_item_row.file_path = new_path
                                     local_db.commit()
                         except Exception as move_error:
-                            logger.warning("Falha ao mover arquivo enviado para 'sent': %s", move_error)
+                            local_db.rollback()
+                            logger.error("Falha ao registrar/mover holerite enviado %s: %s", label, move_error)
                         update_progress(queue_item_id, successful=True)
                     else:
                         update_progress(queue_item_id, successful=False, error_message=result.get("message", "Erro de envio"))

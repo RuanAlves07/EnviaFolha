@@ -9,6 +9,7 @@ para auditoria. Depois disso o PDF correto pode ser processado e enviado.
 
 import os
 import re
+import uuid
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -23,6 +24,18 @@ VOIDED_STATUS = 'voided'
 BRT = timezone(timedelta(hours=-3))
 
 _FILENAME = re.compile(r'^EN_.+_([0-9]+)_([0-9]{2})_([0-9]{4})\.pdf$', re.IGNORECASE)
+
+
+def available_delivery_key(db, key: str) -> str:
+    """Chave de idempotência livre para um novo registro de envio.
+
+    A chave é derivada de colaborador + competência + arquivo + canal + destino.
+    Se já existe um registro com ela (envio invalidado ou que falhou), o novo
+    registro recebe um sufixo; senão o INSERT viola a restrição UNIQUE e o envio
+    trava.
+    """
+    exists = db.query(PayrollSend.id).filter(PayrollSend.idempotency_key == key).first()
+    return f'{key}:{uuid.uuid4().hex[:12]}' if exists else key
 
 
 def _parse_day(value: Any, field: str) -> Optional[date]:
@@ -138,5 +151,8 @@ def void_deliveries(db, filters: Dict[str, Any], reason: str, user) -> Dict[str,
         }
         delivery.extra_data = extra
         delivery.status = VOIDED_STATUS
+        # Libera a chave de idempotência para o reenvio do arquivo correto.
+        if delivery.idempotency_key and ':voided' not in delivery.idempotency_key:
+            delivery.idempotency_key = f'{delivery.idempotency_key}:voided:{delivery.id}'
     db.commit()
     return summary

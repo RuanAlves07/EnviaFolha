@@ -16,6 +16,7 @@ from app.models.employee import Employee
 from app.models.payroll_send import PayrollSend
 from app.models.send_queue import SendQueue
 from app.services.email_service import DEFAULT_PAYROLL_BODY, DEFAULT_PAYROLL_SUBJECT, EmailService
+from app.services.payroll_delivery_void import available_delivery_key
 from app.services.payroll_types import payroll_type_from_filename
 from app.services.queue_manager import QueueManagerService
 
@@ -139,6 +140,7 @@ def _run_job(
             delivery_key = hashlib.sha256(key_source.encode('utf-8')).hexdigest()
             if force_resend:
                 delivery_key = f'{delivery_key}:{uuid.uuid4().hex[:12]}'
+            delivery_key = available_delivery_key(db, delivery_key)
 
             delivery = PayrollSend(
                 employee_id=employee.id,
@@ -195,6 +197,10 @@ def _run_job(
 
         _update_job(job_id, status='completed', current_file='', finished_at=datetime.now().isoformat())
     except Exception as exc:
+        # Sem o rollback, a sessão fica inválida após um erro de banco e a
+        # própria marcação de falha abaixo também quebrava, deixando o envio
+        # "travado" em andamento para sempre.
+        db.rollback()
         if queue_row := db.query(SendQueue).filter(SendQueue.queue_id == job_id).first():
             queue_row.status = 'failed'
             queue_row.error_message = str(exc)
