@@ -21,6 +21,7 @@ const DEFAULT_PAYROLL_TYPES = [
   { code: '11', label: 'Mensal', document: 'holerite' },
   { code: '31', label: 'Adiantamento 13º', document: 'adiantamento do 13º salário' },
   { code: '32', label: '13º Integral', document: '13º salário' },
+  { code: '21', label: 'Férias', document: 'recibo de férias' },
   { code: '91', label: 'Adiantamento Salarial', document: 'adiantamento salarial' },
 ];
 
@@ -43,7 +44,7 @@ const PayrollSender = () => {
   const [emailSubject, setEmailSubject] = useState('');
   const [emailBody, setEmailBody] = useState('');
 
-  // Tipo de holerite (11 Mensal, 31 Adiantamento 13º, 32 13º Integral, 91 Adiantamento Salarial)
+  // Tipo de holerite (11 Mensal, 31 Adiantamento 13º, 32 13º Integral, 21 Férias, 91 Adiantamento Salarial)
   const [payrollType, setPayrollType] = useState(searchParams.get('type') || '11');
   const [payrollTypes, setPayrollTypes] = useState(DEFAULT_PAYROLL_TYPES);
   const [typeCounts, setTypeCounts] = useState({});

@@ -14,6 +14,7 @@ class PayrollTypeFromFilenameTests(unittest.TestCase):
     def test_reads_type_from_new_format(self):
         self.assertEqual(payroll_type_from_filename('EN_5900029_31_11_2026.pdf'), '31')
         self.assertEqual(payroll_type_from_filename('EN_5900029_32_12_2026.pdf'), '32')
+        self.assertEqual(payroll_type_from_filename('EN_5900029_21_01_2027.pdf'), '21')
         self.assertEqual(payroll_type_from_filename('/app/processed/Mensal_11_2026/EN_59000291_11_11_2026.pdf'), '11')
 
     def test_legacy_files_are_monthly(self):
@@ -97,3 +98,19 @@ class ExpiredSessionTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class VacationTypeTests(unittest.TestCase):
+    def test_vacation_type_is_complete(self):
+        from app.services.payroll_formatter import PayrollFormatter
+        from app.services.payroll_types import PAYROLL_TYPES
+        self.assertEqual(payroll_type_label('21'), 'Férias')
+        self.assertEqual(PayrollRouter.PAYROLL_TYPE_DIRS['21'], PAYROLL_TYPES['21']['dir'])
+        self.assertEqual(PayrollFormatter.PAYROLL_TYPES['21'], PAYROLL_TYPES['21']['dir'])
+        self.assertEqual(PayrollRouter._parse_period_from_filename('EN_5900029_21_01_2027.pdf'), ('21', 1, 2027))
+        self.assertTrue(DEFAULT_TEMPLATES['21']['whatsapp'])
+        self.assertIn('férias', DEFAULT_TEMPLATES['21']['email_subject'])
+
+    def test_every_type_has_default_templates(self):
+        from app.services.payroll_types import PAYROLL_TYPES
+        self.assertEqual(set(DEFAULT_TEMPLATES), set(PAYROLL_TYPES))

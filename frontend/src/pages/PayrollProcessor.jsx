@@ -18,6 +18,7 @@ const PAYROLL_TYPE_LABELS = {
   '11': 'Mensal',
   '31': '13° - Primeira Parcela',
   '32': '13° - Segunda Parcela',
+  '21': 'Férias',
   '91': 'Adiantamento Salarial',
 };
 
@@ -415,6 +416,7 @@ const PayrollProcessor = () => {
               <option value="11">11 - Mensal</option>
               <option value="31">31 - 13° - Primeira Parcela</option>
               <option value="32">32 - 13º - Segunda parcela</option>
+              <option value="21">21 - Férias</option>
               <option value="91">91 - Adiantamento Salarial</option>
             </select>
           </div>

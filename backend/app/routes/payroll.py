@@ -37,6 +37,7 @@ class PayrollRouter(BaseRouter):
         '11': 'Mensal',
         '31': 'Adiantamento_13',
         '32': '13_Integral',
+        '21': 'Ferias',
         '91': 'Adiantamento_Salarial',
     }
 

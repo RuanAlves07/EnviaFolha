@@ -28,6 +28,11 @@ PAYROLL_TYPES: Dict[str, Dict[str, str]] = {
         'label': '13º Integral',
         'document': '13º salário',
     },
+    '21': {
+        'dir': 'Ferias',
+        'label': 'Férias',
+        'document': 'recibo de férias',
+    },
     '91': {
         'dir': 'Adiantamento_Salarial',
         'label': 'Adiantamento Salarial',

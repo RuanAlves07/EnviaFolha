@@ -71,6 +71,20 @@ DEFAULT_TEMPLATES: Dict[str, Dict] = {
             'Para abrir o documento, utilize os 4 primeiros dígitos do seu CPF.\n\n' + _EMAIL_SIGNATURE
         ),
     },
+    '21': {
+        'whatsapp': [
+            'Olá {nome}, segue seu recibo de férias. A senha para abrir o arquivo são os 4 primeiros dígitos do seu CPF. Esta é uma mensagem automática, em caso de dúvidas contate o RH. Por favor, confirme o recebimento com um 👍',
+            'Oi {primeiro_nome}! Em anexo está o seu recibo de férias. Para abrir, use os 4 primeiros dígitos do seu CPF. Dúvidas, fale com o RH. Confirma o recebimento com um 👍?',
+            'Olá {primeiro_nome}, tudo bem? Estamos enviando o seu recibo de férias. Senha: 4 primeiros números do CPF. Mensagem automática; dúvidas, procure o RH. Por favor, confirme o recebimento 😊',
+            'Oi {nome}! Seu recibo de férias já está disponível e segue anexo. Senha: 4 primeiros números do CPF. Qualquer dúvida, fale com o RH! Boas férias! Manda um "Valeu!" pra confirmar que recebeu 😊',
+        ],
+        'email_subject': 'Recibo de férias',
+        'email_body': (
+            'Olá, {primeiro_nome}.\n\n'
+            'Segue em anexo o seu recibo de férias. '
+            'Para abrir o documento, utilize os 4 primeiros dígitos do seu CPF.\n\nBoas férias!\n\n' + _EMAIL_SIGNATURE
+        ),
+    },
     '91': {
         'whatsapp': [
             'Olá {nome}, segue o demonstrativo do seu adiantamento salarial de {mes_anterior}. A senha para abrir o arquivo são os 4 primeiros dígitos do seu CPF. Esta é uma mensagem automática, em caso de dúvidas contate o RH. Por favor, confirme o recebimento com um 👍',

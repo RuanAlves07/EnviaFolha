@@ -8,6 +8,7 @@ Tipos de holerite:
 - 11: Mensal
 - 31: Adiantamento 13º
 - 32: 13º Integral
+- 21: Férias
 - 91: Adiantamento Salarial
 
 Matrícula: Sem zeros à esquerda (006000169 → 6000169)
@@ -117,6 +118,7 @@ class PayrollFormatter:
         '11': 'Mensal',
         '31': 'Adiantamento_13',
         '32': '13_Integral',
+        '21': 'Ferias',
         '91': 'Adiantamento_Salarial'
     }
     

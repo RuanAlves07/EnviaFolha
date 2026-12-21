@@ -25,6 +25,8 @@ def _normalize(text: str) -> str:
 def detect_type(label: str) -> Optional[str]:
     """Tipo de holerite a partir do texto ao lado da competência, ou None."""
     text = _normalize(label)
+    if 'ferias' in text:
+        return '21'
     if re.search(r'\b13|decimo|decimo terceiro', text):
         if 'adiant' in text or '1a parc' in text or 'primeira' in text:
             return '31'
