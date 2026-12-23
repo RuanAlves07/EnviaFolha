@@ -20,12 +20,12 @@ PAYROLL_TYPES: Dict[str, Dict[str, str]] = {
     },
     '31': {
         'dir': 'Adiantamento_13',
-        'label': 'Adiantamento 13º',
+        'label': '13º - Primeira Parcela',
         'document': 'adiantamento do 13º salário',
     },
     '32': {
         'dir': '13_Integral',
-        'label': '13º Integral',
+        'label': '13º - Segunda Parcela',
         'document': '13º salário',
     },
     '91': {

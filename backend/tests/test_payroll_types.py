@@ -24,7 +24,7 @@ class PayrollTypeFromFilenameTests(unittest.TestCase):
         self.assertIsNone(payroll_type_from_filename('qualquer.pdf'))
 
     def test_label(self):
-        self.assertEqual(payroll_type_label('31'), 'Adiantamento 13º')
+        self.assertEqual(payroll_type_label('31'), '13º - Primeira Parcela')
         self.assertEqual(payroll_type_label('xx'), 'Desconhecido')
 
 
